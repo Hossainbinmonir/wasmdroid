@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.model.ShizukuConnectionState
 import com.example.model.VirtualAppId
 import com.example.ui.WasmdroidUiState
 import com.example.ui.WasmdroidViewModel
@@ -92,6 +93,7 @@ import com.example.ui.apps.GalleryApp
 import com.example.ui.apps.MusicApp
 import com.example.ui.apps.NotesScreen
 import com.example.ui.apps.SettingsScreen
+import com.example.ui.apps.WorkProfileScreen
 import com.example.ui.components.VirtualAppIcon
 import com.example.ui.theme.SpaceGroteskFontFamily
 import com.example.ui.theme.WasmdroidPalette
@@ -124,6 +126,7 @@ fun VirtualPhoneShell(
     val homeApps = remember { VirtualAppId.entries.filter { it.onHomeScreen } }
     val allApps = remember {
         listOf(
+            VirtualAppId.WORK_HUB,
             VirtualAppId.GAME_2048,
             VirtualAppId.AUDIO_FX,
             VirtualAppId.CALCULATOR,
@@ -174,6 +177,7 @@ fun VirtualPhoneShell(
                 VirtualStatusBar(
                     timeText = clockText,
                     wispEnabled = uiState.wispEnabled,
+                    shizukuConnected = uiState.shizukuState == ShizukuConnectionState.CONNECTED,
                     isLightContent = uiState.activeApp != null && uiState.look.isDark
                 )
 
@@ -291,6 +295,10 @@ fun VirtualPhoneShell(
                                 color = MaterialTheme.colorScheme.surface
                             ) {
                                 when (activeApp) {
+                                    VirtualAppId.WORK_HUB -> WorkProfileScreen(
+                                        uiState = uiState,
+                                        viewModel = viewModel
+                                    )
                                     VirtualAppId.GAME_2048 -> Game2048Screen(
                                         bestScore = uiState.best2048Score,
                                         onNewBestScore = viewModel::updateBest2048Score
@@ -303,7 +311,9 @@ fun VirtualPhoneShell(
                                     )
                                     VirtualAppId.FILES, VirtualAppId.FILE_MANAGER -> FilesAndManagerScreen(
                                         isFileManagerMode = activeApp == VirtualAppId.FILE_MANAGER,
-                                        uiState = uiState
+                                        uiState = uiState,
+                                        onSafFolderGranted = viewModel::onSafFolderGranted,
+                                        onRemoveSafFolder = viewModel::removeSafFolder
                                     )
                                     VirtualAppId.FENNEC, VirtualAppId.FOSS_BROWSER -> BrowserScreen(
                                         browserName = activeApp.title,
@@ -368,6 +378,7 @@ fun VirtualPhoneShell(
 private fun VirtualStatusBar(
     timeText: String,
     wispEnabled: Boolean,
+    shizukuConnected: Boolean,
     isLightContent: Boolean
 ) {
     val tint = if (isLightContent) Color.White else Color(0xFF14161D)
@@ -399,7 +410,10 @@ private fun VirtualStatusBar(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = if (wispEnabled) "WISP" else "OFFLINE",
+                text = buildString {
+                    if (shizukuConnected) append("SHIZUKU • ")
+                    append(if (wispEnabled) "WISP" else "OFFLINE")
+                },
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = tint.copy(alpha = 0.78f)

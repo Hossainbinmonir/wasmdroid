@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -21,6 +22,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val viewModel: WasmdroidViewModel = viewModel()
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+            DisposableEffect(viewModel) {
+                viewModel.registerShizuku()
+                onDispose {
+                    viewModel.unregisterShizuku()
+                }
+            }
 
             WasmdroidTheme(darkTheme = uiState.look.isDark && uiState.bootStage == BootStage.RUNNING_PHONE) {
                 Crossfade(

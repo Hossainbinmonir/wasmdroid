@@ -38,6 +38,7 @@ fun VirtualAppIcon(
     val olive = WasmdroidPalette.OlivePrimary
 
     val bgColor = when (appId) {
+        VirtualAppId.WORK_HUB -> Color(0xFF1A2A20)
         VirtualAppId.FILES -> Color.White
         VirtualAppId.FILE_MANAGER -> olive
         VirtualAppId.NOTES -> olive
@@ -61,6 +62,34 @@ fun VirtualAppIcon(
         contentAlignment = Alignment.Center
     ) {
         when (appId) {
+            VirtualAppId.WORK_HUB -> {
+                Canvas(modifier = Modifier.fillMaxSize().padding(12.dp)) {
+                    val w = this.size.width
+                    val h = this.size.height
+                    // Briefcase handle
+                    drawRoundRect(
+                        color = Color(0xFFA8D58E),
+                        topLeft = Offset(w * 0.32f, h * 0.08f),
+                        size = Size(w * 0.36f, h * 0.22f),
+                        cornerRadius = CornerRadius(6f, 6f),
+                        style = Stroke(width = 5f)
+                    )
+                    // Briefcase body
+                    drawRoundRect(
+                        color = WasmdroidPalette.OliveBright,
+                        topLeft = Offset(0f, h * 0.24f),
+                        size = Size(w, h * 0.66f),
+                        cornerRadius = CornerRadius(10f, 10f)
+                    )
+                    // Clasp
+                    drawCircle(
+                        color = Color(0xFFA8D58E),
+                        radius = w * 0.1f,
+                        center = Offset(w * 0.5f, h * 0.54f)
+                    )
+                }
+            }
+
             VirtualAppId.FILES -> {
                 Canvas(modifier = Modifier.fillMaxSize().padding(11.dp)) {
                     val w = this.size.width

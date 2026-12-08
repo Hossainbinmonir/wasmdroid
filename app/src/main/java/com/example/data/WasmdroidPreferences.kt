@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.WasmdroidProtocol
 import com.example.model.SnapshotLook
@@ -35,7 +36,9 @@ data class WasmdroidPersistedState(
     val wispEnabled: Boolean = true,
     val snapshotCached: Boolean = false,
     val best2048Score: Int = 0,
-    val notes: List<VirtualNote> = defaultNotes()
+    val notes: List<VirtualNote> = defaultNotes(),
+    val safTreeUris: Set<String> = emptySet(),
+    val selectedWorkUserId: Int = -1
 )
 
 private fun defaultNotes(): List<VirtualNote> = listOf(
@@ -47,9 +50,9 @@ private fun defaultNotes(): List<VirtualNote> = listOf(
     ),
     VirtualNote(
         id = "note-2",
-        title = "Wisp network proxy",
-        body = "TCP to web ports over /wisp/ WebSocket, gated by signed wd cookie (43200s TTL) and IPv6 /64 rate limit.",
-        updatedAtLabel = "Sun, Dec 6"
+        title = "Shizuku Work Profile Tips",
+        body = "Use Work Space -> Repair GMS & Keyboards to enable Play Services, WebView, and IMEs inside User 10 on FlymeOS.",
+        updatedAtLabel = "Today"
     )
 )
 
@@ -64,6 +67,8 @@ class WasmdroidPreferences(private val context: Context) {
         val SNAPSHOT_CACHED = booleanPreferencesKey("snapshot_cached")
         val BEST_2048 = intPreferencesKey("best_2048")
         val NOTES_JSON = stringPreferencesKey("notes_json")
+        val SAF_TREE_URIS = stringSetPreferencesKey("saf_tree_uris")
+        val SELECTED_WORK_USER_ID = intPreferencesKey("selected_work_user_id")
     }
 
     val stateFlow: Flow<WasmdroidPersistedState> = context.wasmdroidDataStore.data.map { prefs ->
@@ -87,7 +92,9 @@ class WasmdroidPreferences(private val context: Context) {
             wispEnabled = prefs[Keys.WISP_ENABLED] ?: true,
             snapshotCached = prefs[Keys.SNAPSHOT_CACHED] ?: false,
             best2048Score = prefs[Keys.BEST_2048] ?: 0,
-            notes = parsedNotes
+            notes = parsedNotes,
+            safTreeUris = prefs[Keys.SAF_TREE_URIS] ?: emptySet(),
+            selectedWorkUserId = prefs[Keys.SELECTED_WORK_USER_ID] ?: -1
         )
     }
 
@@ -129,6 +136,26 @@ class WasmdroidPreferences(private val context: Context) {
         )
         context.wasmdroidDataStore.edit { prefs ->
             prefs[Keys.NOTES_JSON] = serialized
+        }
+    }
+
+    suspend fun addSafTreeUri(uriString: String) {
+        context.wasmdroidDataStore.edit { prefs ->
+            val current = prefs[Keys.SAF_TREE_URIS] ?: emptySet()
+            prefs[Keys.SAF_TREE_URIS] = current + uriString
+        }
+    }
+
+    suspend fun removeSafTreeUri(uriString: String) {
+        context.wasmdroidDataStore.edit { prefs ->
+            val current = prefs[Keys.SAF_TREE_URIS] ?: emptySet()
+            prefs[Keys.SAF_TREE_URIS] = current - uriString
+        }
+    }
+
+    suspend fun setSelectedWorkUserId(userId: Int) {
+        context.wasmdroidDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_WORK_USER_ID] = userId
         }
     }
 }

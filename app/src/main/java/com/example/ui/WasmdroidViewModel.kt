@@ -1,19 +1,26 @@
 package com.example.ui
 
 import android.app.Application
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.core.WasmdroidNetworkClient
 import com.example.core.WasmdroidProtocol
 import com.example.data.WasmdroidPreferences
+import com.example.model.AndroidUserProfile
 import com.example.model.BootStage
 import com.example.model.CaptchaStatus
+import com.example.model.CoreDependencyStatus
 import com.example.model.DownloadArtifact
+import com.example.model.ShizukuConnectionState
 import com.example.model.SmokeCheckResult
 import com.example.model.SnapshotLook
 import com.example.model.SnapshotResolution
 import com.example.model.VirtualAppId
 import com.example.model.VirtualNote
+import com.example.model.WorkAppEntry
+import com.example.shizuku.ShizukuWorkController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,12 +51,26 @@ data class WasmdroidUiState(
     val best2048Score: Int = 0,
     val smokeResults: List<SmokeCheckResult> = emptyList(),
     val isRunningSmoke: Boolean = false,
-    val artifacts: List<DownloadArtifact> = emptyList()
+    val artifacts: List<DownloadArtifact> = emptyList(),
+    // Shizuku & Work Profile State
+    val shizukuState: ShizukuConnectionState = ShizukuConnectionState.CHECKING,
+    val shizukuServiceUid: Int? = null,
+    val androidUsers: List<AndroidUserProfile> = emptyList(),
+    val activeWorkUserId: Int = -1,
+    val workApps: List<WorkAppEntry> = emptyList(),
+    val coreDependencies: List<CoreDependencyStatus> = emptyList(),
+    val allImes: List<String> = emptyList(),
+    val enabledWorkImes: List<String> = emptyList(),
+    val isWorkBusy: Boolean = false,
+    val workStatusMessage: String = "",
+    val workActionLog: String = "",
+    val safTreeUris: Set<String> = emptySet()
 )
 
 class WasmdroidViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = WasmdroidPreferences(application.applicationContext)
     private val networkClient = WasmdroidNetworkClient()
+    val shizukuController = ShizukuWorkController(application.applicationContext)
 
     private val _uiState = MutableStateFlow(WasmdroidUiState())
     val uiState: StateFlow<WasmdroidUiState> = _uiState.asStateFlow()
@@ -57,6 +78,26 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
     private var hydrationJob: Job? = null
 
     init {
+        shizukuController.onServiceReadyCallback = {
+            refreshWorkProfileState()
+        }
+
+        viewModelScope.launch {
+            shizukuController.connectionState.collect { conn ->
+                _uiState.update { it.copy(shizukuState = conn) }
+            }
+        }
+        viewModelScope.launch {
+            shizukuController.serviceUid.collect { uid ->
+                _uiState.update { it.copy(shizukuServiceUid = uid) }
+            }
+        }
+        viewModelScope.launch {
+            shizukuController.lastActionLog.collect { log ->
+                _uiState.update { it.copy(workActionLog = log) }
+            }
+        }
+
         viewModelScope.launch {
             preferences.stateFlow.collect { saved ->
                 _uiState.update { current ->
@@ -71,6 +112,8 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
                             wispEnabled = saved.wispEnabled,
                             notes = saved.notes,
                             best2048Score = saved.best2048Score,
+                            safTreeUris = saved.safTreeUris,
+                            activeWorkUserId = if (current.activeWorkUserId <= 0) saved.selectedWorkUserId else current.activeWorkUserId,
                             captchaStatus = CaptchaStatus.VERIFIED,
                             downloadProgress = 1f,
                             downloadedMb = WasmdroidProtocol.PRELOAD_TOTAL_MB,
@@ -89,6 +132,8 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
                             wispEnabled = saved.wispEnabled,
                             notes = saved.notes,
                             best2048Score = saved.best2048Score,
+                            safTreeUris = saved.safTreeUris,
+                            activeWorkUserId = if (current.activeWorkUserId <= 0) saved.selectedWorkUserId else current.activeWorkUserId,
                             artifacts = buildArtifacts(saved.resolution, saved.look, current.downloadProgress)
                         )
                     }
@@ -97,6 +142,241 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
         }
         startInitialHydration()
     }
+
+    override fun onCleared() {
+        super.onCleared()
+        shizukuController.unregister()
+    }
+
+    // --- Shizuku & Work Profile Actions ---
+
+    fun registerShizuku() {
+        shizukuController.register()
+    }
+
+    fun unregisterShizuku() {
+        shizukuController.unregister()
+    }
+
+    fun requestShizukuPermission() {
+        shizukuController.requestShizukuPermission()
+    }
+
+    fun refreshShizukuAndWork() {
+        shizukuController.refreshStatus()
+        if (_uiState.value.shizukuState == ShizukuConnectionState.CONNECTED) {
+            refreshWorkProfileState()
+        }
+    }
+
+    fun refreshWorkProfileState() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true) }
+            val users = shizukuController.loadUsers()
+            val managedUsers = users.filter { it.isManaged && it.id > 0 }
+            val currentId = _uiState.value.activeWorkUserId
+            val resolvedWorkId = when {
+                managedUsers.any { it.id == currentId } -> currentId
+                managedUsers.isNotEmpty() -> managedUsers.first().id
+                users.any { it.id > 0 } -> users.first { it.id > 0 }.id
+                else -> -1
+            }
+            if (resolvedWorkId > 0) {
+                preferences.setSelectedWorkUserId(resolvedWorkId)
+                val apps = shizukuController.loadWorkApps(resolvedWorkId)
+                val deps = shizukuController.loadCoreDependencyStatus(resolvedWorkId)
+                val (allImes, enabledImes) = shizukuController.loadImes(resolvedWorkId)
+                _uiState.update {
+                    it.copy(
+                        androidUsers = users,
+                        activeWorkUserId = resolvedWorkId,
+                        workApps = apps,
+                        coreDependencies = deps,
+                        allImes = allImes,
+                        enabledWorkImes = enabledImes,
+                        isWorkBusy = false
+                    )
+                }
+            } else {
+                _uiState.update {
+                    it.copy(
+                        androidUsers = users,
+                        activeWorkUserId = -1,
+                        workApps = emptyList(),
+                        coreDependencies = emptyList(),
+                        allImes = emptyList(),
+                        enabledWorkImes = emptyList(),
+                        isWorkBusy = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun selectWorkUser(userId: Int) {
+        viewModelScope.launch {
+            preferences.setSelectedWorkUserId(userId)
+            _uiState.update { it.copy(activeWorkUserId = userId) }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun createWorkProfile(name: String = "WasmdroidWork") {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true, workStatusMessage = "Creating Work Profile & configuring GMS/IME...") }
+            val (ok, newId) = shizukuController.createWorkProfile(name)
+            if (ok && newId > 0) {
+                preferences.setSelectedWorkUserId(newId)
+                _uiState.update { it.copy(activeWorkUserId = newId, workStatusMessage = "Work Profile User $newId ready!") }
+            } else {
+                _uiState.update { it.copy(workStatusMessage = "Could not create profile (see Shizuku log)") }
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun toggleWorkUserRunning(start: Boolean) {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true) }
+            val ok = shizukuController.setUserRunning(workId, start)
+            _uiState.update {
+                it.copy(
+                    workStatusMessage = if (ok) {
+                        if (start) "Work Profile User $workId started" else "Work Profile User $workId stopped"
+                    } else {
+                        "Failed to change profile state"
+                    }
+                )
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun removeCurrentWorkProfile() {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true) }
+            val ok = shizukuController.removeWorkProfile(workId)
+            _uiState.update {
+                it.copy(workStatusMessage = if (ok) "Removed Work Profile $workId" else "Remove failed")
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun repairWorkEnvironment() {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(isWorkBusy = true, workStatusMessage = "Repairing Play Services, WebView, IME & FlymeOS background...")
+            }
+            val ok = shizukuController.repairWorkEnvironment(workId)
+            _uiState.update {
+                it.copy(
+                    workStatusMessage = if (ok) {
+                        "GMS, WebView, Keyboards & AppOps repaired for User $workId"
+                    } else {
+                        "Repair finished with warnings — inspect log"
+                    }
+                )
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun cloneAppToWork(packageName: String) {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true, workStatusMessage = "Cloning $packageName -> User $workId...") }
+            val ok = shizukuController.cloneAppToWork(packageName, workId)
+            _uiState.update {
+                it.copy(workStatusMessage = if (ok) "Cloned $packageName" else "Clone failed for $packageName")
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun toggleFreezeWorkApp(packageName: String, freeze: Boolean) {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true) }
+            val ok = shizukuController.toggleFreezeWorkApp(packageName, workId, freeze)
+            _uiState.update {
+                it.copy(
+                    workStatusMessage = if (ok) {
+                        if (freeze) "Frozen $packageName" else "Unfrozen $packageName"
+                    } else {
+                        "Action failed for $packageName"
+                    }
+                )
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun removeAppFromWork(packageName: String) {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true) }
+            val ok = shizukuController.removeAppFromWork(packageName, workId)
+            _uiState.update {
+                it.copy(workStatusMessage = if (ok) "Removed $packageName from User $workId" else "Uninstall failed")
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun launchWorkApp(packageName: String) {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            val ok = shizukuController.launchWorkApp(packageName, workId)
+            _uiState.update {
+                it.copy(
+                    workStatusMessage = if (ok) "Launched $packageName in User $workId" else "Launch failed (try Repair first)"
+                )
+            }
+        }
+    }
+
+    fun enableImeForWork(imeId: String, setAsDefault: Boolean) {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true) }
+            val ok = shizukuController.enableImeForWork(imeId, workId, setAsDefault)
+            _uiState.update {
+                it.copy(workStatusMessage = if (ok) "Keyboard configured: $imeId" else "Keyboard setup failed")
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    // --- SAF File Manager Actions ---
+
+    fun onSafFolderGranted(uri: Uri) {
+        val app = getApplication<Application>()
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { app.contentResolver.takePersistableUriPermission(uri, flags) }
+        viewModelScope.launch {
+            preferences.addSafTreeUri(uri.toString())
+        }
+    }
+
+    fun removeSafFolder(uriString: String) {
+        viewModelScope.launch {
+            preferences.removeSafTreeUri(uriString)
+        }
+    }
+
+    // --- Snapshot Gate & Virtual Phone Shell ---
 
     private fun buildArtifacts(
         res: SnapshotResolution,
@@ -180,7 +460,6 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
                     activeStatusLine = "Verifying Turnstile session..."
                 )
             }
-            // Attempt real /session handshake if user pointed to local dev server, otherwise issue local signed wd cookie
             val baseUrl = _uiState.value.serverBaseUrl
             if (baseUrl.contains("10.0.2.2") || baseUrl.contains("127.0.0.1")) {
                 networkClient.requestSession(baseUrl, WasmdroidProtocol.DUMMY_TURNSTILE_TOKEN)
@@ -195,7 +474,6 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
                     sessionCookie = cookie
                 )
             }
-            // Complete preload to 100% and verify kernel sha256
             val startProg = _uiState.value.downloadProgress.coerceAtLeast(0.45f)
             val steps = 20
             for (s in 1..steps) {
@@ -237,6 +515,7 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
                 showRecentsOverlay = false
             )
         }
+        refreshShizukuAndWork()
     }
 
     fun onPowerOffToGate() {
@@ -293,6 +572,9 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
                 showRecentsOverlay = false,
                 recentApps = updatedRecents
             )
+        }
+        if (appId == VirtualAppId.WORK_HUB) {
+            refreshShizukuAndWork()
         }
     }
 

@@ -4,16 +4,10 @@ Android application rewrite of [wasmdroid](https://github.com/Hossainbinmonir/wa
 
 ## Features
 
-- **Verification Gate & Snapshot Preloader**: Reproduces the Turnstile verification card, 618 MB snapshot download progress ring, and Start screen.
-- **LineageOS 24 Virtual Phone Launcher**: Pastel gradient wallpaper, status bar, digital clock, home screen grid, searchable app drawer, recents switcher, and 3-button navigation bar.
-- **Built-in Virtual Apps**:
-  - `2048` (playable game with persistent best score)
-  - `Calculator`
-  - `Notes` (DataStore-persisted CRUD)
-  - `Files` & `File Manager` (virtual EROFS/WASM/snapshot tree and interactive HTTP `Range` & R2 key validator)
-  - `Fennec` & `FOSS Browser` (embedded `WebView` gated by the Wisp proxy toggle)
-  - `Clock`, `Etar`, `AudioFX`, `Music`, `Gallery`
-  - `Settings` (snapshot profile `1080`/`1440` & `dark`/`light`/`dark-8`/`light-8`, Wisp IPv6 `/64` `limitKey` inspector, and live Worker `smoke.sh` endpoint diagnostics)
+- **Shizuku Work Profile Manager (`Work Space`)**: Uses a privileged Shizuku `UserService` (`IWorkProfileService.aidl`) to create, start, freeze, and remove Android Managed Profiles (`User 10+`), clone apps (`pm install-existing`), freeze/unfreeze individual apps (`pm suspend` / `unsuspend`), and launch cloned apps directly (`am start --user` + `LauncherApps` fallback).
+- **Meizu / FlymeOS & GMS/IME Repair Toolkit**: One-tap repair installs and enables Google Play Services (`com.google.android.gms`), Play Store (`com.android.vending`), GSF, System WebView, PermissionController, unblocks background AppOps / standby buckets, and enables/activates Work Profile keyboards (`ime enable --user` / `ime set --user`).
+- **Real SAF File Manager (`Files` & `File Manager`)**: Grants persistent phone folder access via Storage Access Framework (`OpenDocumentTree`) to browse, open, create folders, and delete real files alongside container diagnostics.
+- **Verification Gate & LineageOS 24 Launcher**: Turnstile verification gate, snapshot loader, pastel gradient launcher, searchable app drawer, recents switcher, and built-in mini apps (`2048`, `Calculator`, `Notes`, `Fennec`, `FOSS Browser`, `Clock`, `Etar`, `AudioFX`, `Music`, `Gallery`, `Settings`).
 - **Wasmdroid Protocol Port (`WasmdroidProtocol.kt`)**: Implements RFC 9110 `bytes=` range parsing, R2 key path-traversal checks, HMAC-SHA256 `wd` cookie signing/verification, and IPv6 `/64` rate-limit canonicalization.
 
 ## Build APK via GitHub Actions

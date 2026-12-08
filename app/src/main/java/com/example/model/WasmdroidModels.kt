@@ -1,5 +1,6 @@
 package com.example.model
 
+import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
 
 enum class BootStage {
@@ -31,6 +32,7 @@ enum class VirtualAppId(
     val title: String,
     val onHomeScreen: Boolean
 ) {
+    WORK_HUB("Work Space", onHomeScreen = true),
     FILES("Files", onHomeScreen = true),
     FILE_MANAGER("File Manager", onHomeScreen = true),
     NOTES("Notes", onHomeScreen = true),
@@ -45,6 +47,49 @@ enum class VirtualAppId(
     MUSIC("Music", onHomeScreen = false),
     SETTINGS("Settings", onHomeScreen = false)
 }
+
+enum class ShizukuConnectionState {
+    CHECKING,
+    NOT_RUNNING,
+    PERMISSION_REQUIRED,
+    CONNECTING,
+    CONNECTED
+}
+
+@Immutable
+data class AndroidUserProfile(
+    val id: Int,
+    val name: String,
+    val isManaged: Boolean,
+    val isRunning: Boolean
+)
+
+@Immutable
+data class WorkAppEntry(
+    val packageName: String,
+    val label: String,
+    val isInstalledInWork: Boolean,
+    val isFrozen: Boolean,
+    val isSystemCore: Boolean,
+    val icon: Bitmap?
+)
+
+@Immutable
+data class CoreDependencyStatus(
+    val packageName: String,
+    val title: String,
+    val installedInWork: Boolean,
+    val enabledInWork: Boolean
+)
+
+@Immutable
+data class SafDocumentItem(
+    val uriString: String,
+    val name: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val isDirectory: Boolean
+)
 
 @Immutable
 data class DownloadArtifact(
