@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wasmdroid</string>
+    <string name="verify_human_prompt">Verify you are human</string>
+    <string name="verify_success">Success!</string>
+    <string name="checking_human_status">Checking you\'re human...</string>
+    <string name="downloading_snapshot_status">Downloading snapshot (%1$d MB / %2$d MB)…</string>
+    <string name="verifying_kernel_status">Verifying kernel SHA-256…</string>
+    <string name="start_button">Start</string>
+    <string name="cached_caption">Kept in your device for your next visit (%1$d MB)</string>
+    <string name="search_apps_hint">Search apps</string>
+    <string name="no_apps_found">No matching apps</string>
+    <string name="nav_back_desc">Back</string>
+    <string name="nav_home_desc">Home</string>
+    <string name="nav_recents_desc">Overview</string>
+    <string name="open_drawer_desc">Open app drawer</string>
+    <string name="close_drawer_desc">Close app drawer</string>
+    <string name="recents_title">Recent apps</string>
+    <string name="recents_empty">No recent apps</string>
+    <string name="clear_all_recents">Clear all</string>
+    <string name="profile_selector_label">Snapshot preset</string>
+    <string name="endpoint_config_label">Worker endpoint</string>
+</resources>

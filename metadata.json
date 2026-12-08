@@ -1,0 +1,6 @@
+{
+  "name": "Wasmdroid",
+  "description": "Android 17 (LineageOS 24) virtual phone environment and Wasmdroid protocol client.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
