@@ -24,53 +24,143 @@ class WorkProfileUserService : IWorkProfileService.Stub {
     override fun getServiceUid(): Int = Process.myUid()
 
     override fun getUsersJson(): String {
-        val res = execCmd("pm", "list", "users")
+        val pmRes = execCmd("pm", "list", "users")
+        val dumpsysUser = execCmd("dumpsys", "user").stdout
+        val dumpsysDpm = execCmd("dumpsys", "device_policy").stdout
+
+        // Parse user types from dumpsys user (Android 11+)
+        val typeById = mutableMapOf<Int, String>()
+        var currentParseId = -1
+        dumpsysUser.lineSequence().forEach { line ->
+            val uMatch = Regex("""UserInfo\{(\d+):""").find(line)
+            if (uMatch != null) {
+                currentParseId = uMatch.groupValues[1].toIntOrNull() ?: -1
+            } else if (currentParseId >= 0 && line.contains("Type:", ignoreCase = true)) {
+                val t = line.substringAfter("Type:").trim().substringBefore(" ")
+                if (t.isNotEmpty()) typeById[currentParseId] = t
+            }
+        }
+
+        // Parse Profile Owner per user from dumpsys device_policy
+        val ownerById = mutableMapOf<Int, String>()
+        var currentDpmUser = -1
+        dumpsysDpm.lineSequence().forEach { line ->
+            val poHeader = Regex("""Profile Owner\s*\(User\s*(\d+)\)\s*:""", RegexOption.IGNORE_CASE).find(line)
+            if (poHeader != null) {
+                currentDpmUser = poHeader.groupValues[1].toIntOrNull() ?: -1
+            } else if (currentDpmUser >= 0 && line.contains("admin=")) {
+                val adminComp = line.substringAfter("admin=").trim().substringBefore(" ").substringBefore("}")
+                ownerById[currentDpmUser] = adminComp
+                currentDpmUser = -1
+            }
+        }
+
         val arr = JSONArray()
         val lineRegex = Regex("""UserInfo\{(\d+):([^:}]*):([0-9a-fA-Fx]+)\}(?:\s+(running))?""")
-        res.stdout.lineSequence().forEach { line ->
+        pmRes.stdout.lineSequence().forEach { line ->
             val m = lineRegex.find(line) ?: return@forEach
             val id = m.groupValues[1].toIntOrNull() ?: return@forEach
             val name = m.groupValues[2]
             val flagsHex = m.groupValues[3]
             val running = m.groupValues[4].equals("running", ignoreCase = true)
             val flags = flagsHex.removePrefix("0x").toIntOrNull(16) ?: 0
-            // FLAG_MANAGED_PROFILE = 0x20
-            val isManaged = (flags and 0x20) != 0 || line.contains("MANAGED", ignoreCase = true)
+            val rawType = typeById[id] ?: ""
+
+            val isCloneOrDualApp = rawType.contains("CLONE", ignoreCase = true) ||
+                name.contains("Dual", ignoreCase = true) ||
+                name.contains("Multi-App", ignoreCase = true) ||
+                id == 999
+
+            // True Android Managed Work Profile check:
+            // Type is android.os.usertype.profile.MANAGED OR (FLAG_MANAGED_PROFILE 0x20 set and NOT a clone/dual app)
+            val isManaged = !isCloneOrDualApp && (
+                rawType.equals("android.os.usertype.profile.MANAGED", ignoreCase = true) ||
+                    (flags and 0x20) != 0 ||
+                    ownerById.containsKey(id)
+                )
+
+            val friendlyType = when {
+                id == 0 -> "Primary (Owner)"
+                isManaged -> "Android Work Profile (Managed)"
+                isCloneOrDualApp -> "Phone Dual App / Clone"
+                else -> rawType.ifBlank { "Secondary User" }
+            }
+
             arr.put(
                 JSONObject().apply {
                     put("id", id)
                     put("name", name)
                     put("flagsHex", flagsHex)
+                    put("userType", friendlyType)
                     put("isManaged", isManaged)
                     put("isRunning", running)
+                    put("profileOwner", ownerById[id] ?: "")
                 }
             )
         }
         return JSONObject().apply {
-            put("ok", res.exitCode == 0)
-            put("raw", res.stdout)
+            put("ok", pmRes.exitCode == 0)
+            put("raw", pmRes.stdout)
             put("users", arr)
         }.toString()
     }
 
-    override fun createWorkProfile(name: String): String {
+    override fun createWorkProfile(name: String, hostPackage: String): String {
         val safeName = name.replace(Regex("""[^a-zA-Z0-9 _-]"""), "").trim().ifEmpty { "WorkSpace" }
-        var res = execCmd("pm", "create-user", "--profileOf", "0", "--managed", safeName)
-        if (res.exitCode != 0) {
-            res = execCmd("pm", "create-user", "--managed", "--profileOf", "0", safeName)
-        }
-        val createdId = Regex("""id\s+(\d+)""").find(res.stdout)?.groupValues?.get(1)?.toIntOrNull()
         val logs = mutableListOf<String>()
-        logs += "create-user (${res.exitCode}): ${res.combined}"
+
+        // Try Android 11+ explicit MANAGED profile type first so ROMs never confuse it with CLONE/DualApp
+        var res = execCmd(
+            "pm", "create-user",
+            "--profileOf", "0",
+            "--user-type", "android.os.usertype.profile.MANAGED",
+            safeName
+        )
+        logs += "create-user (--user-type MANAGED) [${res.exitCode}]: ${res.combined}"
+        if (res.exitCode != 0) {
+            res = execCmd("pm", "create-user", "--profileOf", "0", "--managed", safeName)
+            logs += "create-user (--managed) [${res.exitCode}]: ${res.combined}"
+        }
+
+        val createdId = Regex("""id\s+(\d+)""").find(res.stdout)?.groupValues?.get(1)?.toIntOrNull()
+        var ownerBound = false
         if (createdId != null && createdId > 0) {
             val startRes = execCmd("am", "start-user", "-w", createdId.toString())
             logs += "start-user $createdId (${startRes.exitCode}): ${startRes.combined}"
+
+            if (pkgRegex.matches(hostPackage)) {
+                val inst = execCmd("pm", "install-existing", "--user", createdId.toString(), hostPackage)
+                logs += "install-existing host: ${inst.combined}"
+                val receiverComp = "$hostPackage/com.example.shizuku.WorkProfileAdminReceiver"
+                val dpmRes = execCmd("dpm", "set-profile-owner", "--user", createdId.toString(), receiverComp)
+                logs += "dpm set-profile-owner (${dpmRes.exitCode}): ${dpmRes.combined}"
+                ownerBound = dpmRes.exitCode == 0
+            }
+
             val repairRaw = repairWorkEnvironment(createdId)
             logs += "auto-repair: $repairRaw"
         }
         return JSONObject().apply {
             put("ok", res.exitCode == 0 && createdId != null)
             put("userId", createdId ?: -1)
+            put("ownerBound", ownerBound)
+            put("log", logs.joinToString("\n"))
+        }.toString()
+    }
+
+    override fun setAsProfileOwner(userId: Int, hostPackage: String): String {
+        if (userId <= 0 || !pkgRegex.matches(hostPackage)) {
+            return errorJson("Invalid userId or hostPackage")
+        }
+        val logs = mutableListOf<String>()
+        execCmd("am", "start-user", "-w", userId.toString())
+        val inst = execCmd("pm", "install-existing", "--user", userId.toString(), hostPackage)
+        logs += "install-existing: ${inst.combined}"
+        val comp = "$hostPackage/com.example.shizuku.WorkProfileAdminReceiver"
+        val dpmRes = execCmd("dpm", "set-profile-owner", "--user", userId.toString(), comp)
+        logs += "dpm set-profile-owner: ${dpmRes.combined}"
+        return JSONObject().apply {
+            put("ok", dpmRes.exitCode == 0)
             put("log", logs.joinToString("\n"))
         }.toString()
     }
@@ -276,11 +366,9 @@ class WorkProfileUserService : IWorkProfileService.Stub {
         if (userId <= 0) return errorJson("Invalid work profile userId")
         val logs = mutableListOf<String>()
 
-        // 1. Ensure user is running
         val start = execCmd("am", "start-user", "-w", userId.toString())
         logs += "[User $userId] start-user -> ${start.combined}"
 
-        // 2. Clone & enable Google Play Services, Store, WebView, PermissionController, DocumentsUI
         val criticalPackages = listOf(
             "com.google.android.gsf",
             "com.google.android.gms",
@@ -311,7 +399,6 @@ class WorkProfileUserService : IWorkProfileService.Stub {
             }
         }
 
-        // 3. Find and enable keyboards (IMEs) for Work Profile
         val allImes = execCmd("ime", "list", "-a", "-s").stdout
             .lineSequence()
             .map { it.trim() }
@@ -329,7 +416,6 @@ class WorkProfileUserService : IWorkProfileService.Stub {
                 logs += "[IME] Enabled: $imeId"
             }
         }
-        // Prefer Gboard / FlorisBoard / OpenBoard over Flyme secure keyboard if available
         val preferredIme = allImes.firstOrNull {
             it.startsWith("com.google.android.inputmethod") ||
                 it.startsWith("dev.patrickgold.florisboard") ||
@@ -340,7 +426,6 @@ class WorkProfileUserService : IWorkProfileService.Stub {
             logs += "[IME] Default set to $preferredIme -> ${setIme.combined}"
         }
 
-        // 4. Relax cross-profile copy-paste & allow Work Profile background wake
         execCmd("pm", "set-user-restriction", "--user", userId.toString(), "no_cross_profile_copy_paste", "0")
         execCmd("cmd", "deviceidle", "whitelist", "+com.google.android.gms")
         execCmd("cmd", "deviceidle", "whitelist", "+com.android.vending")
@@ -359,7 +444,6 @@ class WorkProfileUserService : IWorkProfileService.Stub {
         execCmd("cmd", "appops", "set", "--user", userId.toString(), packageName, "RUN_ANY_IN_BACKGROUND", "allow")
         execCmd("cmd", "appops", "set", "--user", userId.toString(), packageName, "START_FOREGROUND", "allow")
         execCmd("cmd", "deviceidle", "whitelist", "+$packageName")
-        // Allow Flyme / Chinese ROM background launch & floating windows when supported
         execCmd("cmd", "appops", "set", "--user", userId.toString(), packageName, "SYSTEM_ALERT_WINDOW", "allow")
         val amResult = execCmd("am", "set-standby-bucket", "--user", userId.toString(), packageName, "active")
         if (amResult.exitCode == 0) {

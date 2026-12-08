@@ -4,7 +4,8 @@ interface IWorkProfileService {
     void destroy();
     int getServiceUid();
     String getUsersJson();
-    String createWorkProfile(String name);
+    String createWorkProfile(String name, String hostPackage);
+    String setAsProfileOwner(int userId, String hostPackage);
     String startUser(int userId);
     String stopUser(int userId);
     String removeUser(int userId);

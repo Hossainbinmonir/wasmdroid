@@ -158,6 +158,19 @@ class ShizukuWorkController(private val context: Context) {
         }
     }
 
+    fun buildOfficialProvisionIntent(): android.content.Intent {
+        return android.content.Intent(android.app.admin.DevicePolicyManager.ACTION_PROVISION_MANAGED_PROFILE).apply {
+            putExtra(
+                android.app.admin.DevicePolicyManager.EXTRA_PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME,
+                ComponentName(context, WorkProfileAdminReceiver::class.java)
+            )
+            putExtra(
+                android.app.admin.DevicePolicyManager.EXTRA_PROVISIONING_SKIP_ENCRYPTION,
+                true
+            )
+        }
+    }
+
     suspend fun loadUsers(): List<AndroidUserProfile> = withContext(Dispatchers.IO) {
         val svc = userService ?: return@withContext emptyList()
         val raw = runCatching { svc.usersJson }.getOrNull() ?: return@withContext emptyList()
@@ -170,8 +183,10 @@ class ShizukuWorkController(private val context: Context) {
                     AndroidUserProfile(
                         id = obj.getInt("id"),
                         name = obj.optString("name", "User ${obj.getInt("id")}"),
+                        userType = obj.optString("userType", ""),
                         isManaged = obj.optBoolean("isManaged", false),
-                        isRunning = obj.optBoolean("isRunning", false)
+                        isRunning = obj.optBoolean("isRunning", false),
+                        profileOwner = obj.optString("profileOwner", "")
                     )
                 )
             }
@@ -180,11 +195,20 @@ class ShizukuWorkController(private val context: Context) {
 
     suspend fun createWorkProfile(name: String): Pair<Boolean, Int> = withContext(Dispatchers.IO) {
         val svc = userService ?: return@withContext false to -1
-        val raw = runCatching { svc.createWorkProfile(name) }.getOrNull()
+        val raw = runCatching { svc.createWorkProfile(name, context.packageName) }.getOrNull()
             ?: return@withContext false to -1
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return@withContext false to -1
         _lastActionLog.value = obj.optString("log", raw)
         obj.optBoolean("ok", false) to obj.optInt("userId", -1)
+    }
+
+    suspend fun setAsProfileOwner(userId: Int): Boolean = withContext(Dispatchers.IO) {
+        val svc = userService ?: return@withContext false
+        val raw = runCatching { svc.setAsProfileOwner(userId, context.packageName) }.getOrNull()
+            ?: return@withContext false
+        val obj = runCatching { JSONObject(raw) }.getOrNull()
+        _lastActionLog.value = obj?.optString("log", raw) ?: raw
+        obj?.optBoolean("ok", false) ?: false
     }
 
     suspend fun setUserRunning(userId: Int, start: Boolean): Boolean = withContext(Dispatchers.IO) {

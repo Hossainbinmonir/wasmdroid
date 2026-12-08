@@ -60,8 +60,10 @@ enum class ShizukuConnectionState {
 data class AndroidUserProfile(
     val id: Int,
     val name: String,
+    val userType: String,
     val isManaged: Boolean,
-    val isRunning: Boolean
+    val isRunning: Boolean,
+    val profileOwner: String
 )
 
 @Immutable

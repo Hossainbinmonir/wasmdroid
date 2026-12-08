@@ -173,12 +173,12 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _uiState.update { it.copy(isWorkBusy = true) }
             val users = shizukuController.loadUsers()
+            // Strictly select ONLY genuine Android Managed Work Profiles (never Dual App / Clone users like 999)
             val managedUsers = users.filter { it.isManaged && it.id > 0 }
             val currentId = _uiState.value.activeWorkUserId
             val resolvedWorkId = when {
                 managedUsers.any { it.id == currentId } -> currentId
                 managedUsers.isNotEmpty() -> managedUsers.first().id
-                users.any { it.id > 0 } -> users.first { it.id > 0 }.id
                 else -> -1
             }
             if (resolvedWorkId > 0) {
@@ -223,13 +223,32 @@ class WasmdroidViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun createWorkProfile(name: String = "WasmdroidWork") {
         viewModelScope.launch {
-            _uiState.update { it.copy(isWorkBusy = true, workStatusMessage = "Creating Work Profile & configuring GMS/IME...") }
+            _uiState.update { it.copy(isWorkBusy = true, workStatusMessage = "Creating Managed Work Profile & setting Profile Owner...") }
             val (ok, newId) = shizukuController.createWorkProfile(name)
             if (ok && newId > 0) {
                 preferences.setSelectedWorkUserId(newId)
-                _uiState.update { it.copy(activeWorkUserId = newId, workStatusMessage = "Work Profile User $newId ready!") }
+                _uiState.update { it.copy(activeWorkUserId = newId, workStatusMessage = "Original Work Profile User $newId ready!") }
             } else {
-                _uiState.update { it.copy(workStatusMessage = "Could not create profile (see Shizuku log)") }
+                _uiState.update { it.copy(workStatusMessage = "Could not create Managed Profile (see Log tab)") }
+            }
+            refreshWorkProfileState()
+        }
+    }
+
+    fun bindAsProfileOwner() {
+        val workId = _uiState.value.activeWorkUserId
+        if (workId <= 0) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isWorkBusy = true) }
+            val ok = shizukuController.setAsProfileOwner(workId)
+            _uiState.update {
+                it.copy(
+                    workStatusMessage = if (ok) {
+                        "WorkProfileAdminReceiver set as Profile Owner for User $workId"
+                    } else {
+                        "Could not set Profile Owner (see Log tab)"
+                    }
+                )
             }
             refreshWorkProfileState()
         }

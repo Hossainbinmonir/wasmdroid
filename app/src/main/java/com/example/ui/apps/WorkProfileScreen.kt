@@ -1,6 +1,9 @@
 package com.example.ui.apps
 
+import android.app.Activity
 import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,12 +99,32 @@ fun WorkProfileScreen(
         uiState.workApps.filter { !it.isInstalledInWork && !it.isSystemCore }
     }
     val activeUser = remember(uiState.androidUsers, uiState.activeWorkUserId) {
-        uiState.androidUsers.firstOrNull { it.id == uiState.activeWorkUserId }
+        uiState.androidUsers.firstOrNull { it.id == uiState.activeWorkUserId && it.isManaged }
+    }
+    var localNotice by remember { mutableStateOf<String?>(null) }
+
+    val officialProvisionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            localNotice = "Official Android Work Profile provisioned! Refreshing status..."
+        } else {
+            localNotice = "Official setup closed (code ${result.resultCode}). If FlymeOS blocked it, use Create Managed Profile via Shizuku."
+        }
+        viewModel.refreshShizukuAndWork()
+    }
+
+    val launchOfficialProvisioning: () -> Unit = {
+        runCatching {
+            officialProvisionLauncher.launch(viewModel.shizukuController.buildOfficialProvisionIntent())
+        }.onFailure { err ->
+            localNotice = "System Work Profile wizard unavailable on this ROM (${err.localizedMessage ?: "error"}). Use Shizuku Managed Profile instead."
+        }
     }
 
     Scaffold(
         floatingActionButton = {
-            if (uiState.shizukuState == ShizukuConnectionState.CONNECTED && uiState.activeWorkUserId > 0) {
+            if (uiState.shizukuState == ShizukuConnectionState.CONNECTED && uiState.activeWorkUserId > 0 && activeUser != null) {
                 FloatingActionButton(
                     onClick = { showCloneSheet = true },
                     containerColor = WasmdroidPalette.OlivePrimary,
@@ -138,12 +161,14 @@ fun WorkProfileScreen(
                         Text("Work Space", style = MaterialTheme.typography.headlineMedium)
                         Text(
                             text = if (activeUser != null) {
-                                "User ${activeUser.id} (${activeUser.name}) • ${if (activeUser.isRunning) "Running" else "Stopped"}"
+                                "User ${activeUser.id} (${activeUser.name}) • ${activeUser.userType} • ${if (activeUser.isRunning) "Running" else "Stopped"}"
                             } else {
-                                "Shizuku Managed Profile & FlymeOS Repair"
+                                "Original Android Work Profile & FlymeOS Repair"
                             },
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     IconButton(onClick = viewModel::refreshShizukuAndWork) {
@@ -165,9 +190,10 @@ fun WorkProfileScreen(
                     onRefresh = viewModel::refreshShizukuAndWork
                 )
 
-                if (uiState.workStatusMessage.isNotBlank()) {
+                val bannerMessage = localNotice ?: uiState.workStatusMessage
+                if (bannerMessage.isNotBlank()) {
                     Text(
-                        text = uiState.workStatusMessage,
+                        text = bannerMessage,
                         style = MaterialTheme.typography.labelMedium,
                         color = WasmdroidPalette.OlivePrimary
                     )
@@ -175,20 +201,6 @@ fun WorkProfileScreen(
             }
 
             if (uiState.shizukuState != ShizukuConnectionState.CONNECTED) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Authorize Shizuku above to create or manage a Work Profile, clone apps with Google Play Services, and fix keyboards on Meizu/FlymeOS.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else if (uiState.activeWorkUserId <= 0) {
-                // No Work Profile yet -> Create one!
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -203,39 +215,131 @@ fun WorkProfileScreen(
                         modifier = Modifier.size(56.dp)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("No Work Profile Detected", style = MaterialTheme.typography.titleLarge)
-                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Create an isolated Android Managed Profile (User 10) via Shizuku with automatic Play Services, WebView, and Keyboard provisioning.",
+                        text = "Original Android Work Profile",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "You can launch Android's official Work Profile wizard (like Island/Shelter) directly, or authorize Shizuku above to create a Managed Profile, clone apps with Google Play Services, and fix keyboards on Meizu/FlymeOS.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(18.dp))
                     Button(
-                        onClick = { viewModel.createWorkProfile("WasmdroidWork") },
-                        enabled = !uiState.isWorkBusy,
-                        modifier = Modifier.testTag("create_work_profile_button")
+                        onClick = launchOfficialProvisioning,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("official_provision_no_shizuku_button")
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Create & Auto-Configure Work Profile")
+                        Text("Create Original Work Profile (Official Android)")
+                    }
+                }
+            } else if (uiState.activeWorkUserId <= 0 || activeUser == null) {
+                // No genuine Managed Work Profile yet -> Create one (never pick Dual App / Clone user!)
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    item {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.AdminPanelSettings,
+                            contentDescription = null,
+                            tint = WasmdroidPalette.OlivePrimary,
+                            modifier = Modifier.size(56.dp)
+                        )
+                    }
+                    item {
+                        Text(
+                            text = "No Original Work Profile Detected",
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    }
+                    item {
+                        Text(
+                            text = "Create a real Android Managed Work Profile (with DeviceAdmin Profile Owner, separate storage & work badge) — never a phone Dual App / Clone user.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    item {
+                        Button(
+                            onClick = launchOfficialProvisioning,
+                            enabled = !uiState.isWorkBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("official_provision_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Create Original Work Profile (Official Android)")
+                        }
+                    }
+                    item {
+                        OutlinedButton(
+                            onClick = { viewModel.createWorkProfile("WasmdroidWork") },
+                            enabled = !uiState.isWorkBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("create_work_profile_button")
+                        ) {
+                            Icon(Icons.Filled.Build, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Create Managed Profile via Shizuku (FlymeOS Fallback)")
+                        }
+                    }
+                    if (uiState.androidUsers.isNotEmpty()) {
+                        item {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Detected Device Users (Diagnostics)",
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    uiState.androidUsers.forEach { user ->
+                                        val isIgnoredClone = !user.isManaged && user.id > 0
+                                        Text(
+                                            text = buildString {
+                                                append("User ${user.id}: ${user.name.ifBlank { "Unnamed" }} — ${user.userType}")
+                                                if (isIgnoredClone) append(" (Ignored — not a Work Profile)")
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isIgnoredClone) Color(0xFFB45309) else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             } else {
-                // Profile switcher if multiple non-owner users exist
-                val secondaryUsers = uiState.androidUsers.filter { it.id > 0 }
-                if (secondaryUsers.size > 1) {
+                // Profile switcher strictly filtered to genuine Managed Work Profiles
+                val managedUsers = uiState.androidUsers.filter { it.isManaged && it.id > 0 }
+                if (managedUsers.size > 1) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        secondaryUsers.forEach { user ->
+                        managedUsers.forEach { user ->
                             FilterChip(
                                 selected = user.id == uiState.activeWorkUserId,
                                 onClick = { viewModel.selectWorkUser(user.id) },
-                                label = { Text("User ${user.id} (${user.name})") }
+                                label = { Text("Work User ${user.id} (${user.name})") }
                             )
                         }
                     }
@@ -258,7 +362,10 @@ fun WorkProfileScreen(
                     )
                     1 -> RepairAndImeTab(
                         uiState = uiState,
-                        activeUserRunning = activeUser?.isRunning ?: false,
+                        activeUserType = activeUser.userType,
+                        activeProfileOwner = activeUser.profileOwner,
+                        activeUserRunning = activeUser.isRunning,
+                        onBindProfileOwner = viewModel::bindAsProfileOwner,
                         onRepairAll = viewModel::repairWorkEnvironment,
                         onToggleUserRunning = viewModel::toggleWorkUserRunning,
                         onClonePackage = viewModel::cloneAppToWork,
@@ -504,18 +611,57 @@ private fun WorkAppsTab(
 @Composable
 private fun RepairAndImeTab(
     uiState: WasmdroidUiState,
+    activeUserType: String,
+    activeProfileOwner: String,
     activeUserRunning: Boolean,
+    onBindProfileOwner: () -> Unit,
     onRepairAll: () -> Unit,
     onToggleUserRunning: (Boolean) -> Unit,
     onClonePackage: (String) -> Unit,
     onEnableIme: (String, Boolean) -> Unit,
     onRequestRemoveProfile: () -> Unit
 ) {
+    val isOurOwner = activeProfileOwner.contains("WorkProfileAdminReceiver")
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Profile Ownership & Type",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Type: $activeUserType",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text(
+                        text = "Profile Owner: ${activeProfileOwner.ifBlank { "Unbound (no DeviceAdmin owner)" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (isOurOwner) WasmdroidPalette.OlivePrimary else Color(0xFFB45309)
+                    )
+                    if (!isOurOwner) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Button(
+                            onClick = onBindProfileOwner,
+                            enabled = !uiState.isWorkBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("bind_profile_owner_button")
+                        ) {
+                            Text("Bind Wasmdroid as Profile Owner")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFFE7F2DF))) {
                 Column(
