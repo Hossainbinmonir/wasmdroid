@@ -250,6 +250,9 @@ class WorkProfileUserService : IWorkProfileService.Stub {
             return errorJson("Invalid package or userId")
         }
         val logs = mutableListOf<String>()
+        if (packageName.contains("chrome", ignoreCase = true) || packageName.contains("webview", ignoreCase = true)) {
+            ensureSharedWebDependencies(userId, logs)
+        }
         val r1 = execCmd("pm", "install-existing", "--user", userId.toString(), packageName)
         logs += "install-existing: ${r1.combined}"
         val r2 = execCmd("pm", "enable", "--user", userId.toString(), packageName)
@@ -296,6 +299,9 @@ class WorkProfileUserService : IWorkProfileService.Stub {
         if (userId > 0) {
             val wake = execCmd("am", "start-user", "-w", userId.toString())
             logs += "start-user: ${wake.combined}"
+            if (packageName.contains("chrome", ignoreCase = true) || packageName.contains("webview", ignoreCase = true)) {
+                ensureSharedWebDependencies(userId, logs)
+            }
             execCmd("pm", "unsuspend", "--user", userId.toString(), packageName)
             execCmd("pm", "enable", "--user", userId.toString(), packageName)
             applyBackgroundFixes(packageName, userId, logs)
@@ -362,6 +368,19 @@ class WorkProfileUserService : IWorkProfileService.Stub {
         }.toString()
     }
 
+    private fun listAllUser0Packages(): Set<String> {
+        val withAll = execCmd("pm", "list", "packages", "-a", "--user", "0")
+        val raw = if (withAll.exitCode == 0 && withAll.stdout.isNotBlank()) {
+            withAll.stdout
+        } else {
+            execCmd("pm", "list", "packages", "--user", "0").stdout
+        }
+        return raw.lineSequence()
+            .map { it.trim().removePrefix("package:") }
+            .filter { it.isNotEmpty() }
+            .toSet()
+    }
+
     override fun repairWorkEnvironment(userId: Int): String {
         if (userId <= 0) return errorJson("Invalid work profile userId")
         val logs = mutableListOf<String>()
@@ -369,10 +388,13 @@ class WorkProfileUserService : IWorkProfileService.Stub {
         val start = execCmd("am", "start-user", "-w", userId.toString())
         logs += "[User $userId] start-user -> ${start.combined}"
 
-        val criticalPackages = listOf(
+        val installedUser0Pkgs = listAllUser0Packages()
+
+        val criticalPackages = linkedSetOf(
             "com.google.android.gsf",
             "com.google.android.gms",
             "com.android.vending",
+            "com.google.android.trichromelibrary",
             "com.google.android.ext.services",
             "com.google.android.ext.shared",
             "com.google.android.webview",
@@ -380,14 +402,32 @@ class WorkProfileUserService : IWorkProfileService.Stub {
             "com.android.chrome",
             "com.google.android.permissioncontroller",
             "com.android.permissioncontroller",
+            "com.google.android.packageinstaller",
+            "com.android.packageinstaller",
             "com.google.android.documentsui",
             "com.android.documentsui",
-            "com.android.providers.downloads"
+            "com.android.providers.downloads",
+            "com.android.providers.downloads.ui",
+            "com.android.providers.media",
+            "com.android.providers.media.module",
+            "com.google.android.providers.media.module",
+            "com.android.externalstorage",
+            "com.google.android.partnersetup",
+            "com.google.android.onetimeinitializer",
+            "com.google.android.configupdater",
+            "com.android.keychain",
+            "com.android.htmlviewer"
         )
-        val installedUser0 = execCmd("pm", "list", "packages", "--user", "0").stdout
+        // Include any TrichromeLibrary or OEM WebView shared-library variants installed in User 0
+        installedUser0Pkgs.filter { pkg ->
+            pkg.contains("trichrome", ignoreCase = true) ||
+                pkg.contains("webview", ignoreCase = true)
+        }.forEach { criticalPackages.add(it) }
+
         var gmsCount = 0
         criticalPackages.forEach { pkg ->
-            if (installedUser0.contains("package:$pkg")) {
+            val alwaysTry = pkg == "com.google.android.trichromelibrary"
+            if (alwaysTry || installedUser0Pkgs.contains(pkg)) {
                 val r = execCmd("pm", "install-existing", "--user", userId.toString(), pkg)
                 execCmd("pm", "enable", "--user", userId.toString(), pkg)
                 execCmd("pm", "unsuspend", "--user", userId.toString(), pkg)
@@ -429,6 +469,7 @@ class WorkProfileUserService : IWorkProfileService.Stub {
         execCmd("pm", "set-user-restriction", "--user", userId.toString(), "no_cross_profile_copy_paste", "0")
         execCmd("cmd", "deviceidle", "whitelist", "+com.google.android.gms")
         execCmd("cmd", "deviceidle", "whitelist", "+com.android.vending")
+        execCmd("cmd", "deviceidle", "whitelist", "+com.android.chrome")
 
         return JSONObject().apply {
             put("ok", true)
@@ -437,6 +478,38 @@ class WorkProfileUserService : IWorkProfileService.Stub {
             put("preferredIme", preferredIme ?: "")
             put("log", logs.joinToString("\n"))
         }.toString()
+    }
+
+    private fun ensureSharedWebDependencies(userId: Int, logs: MutableList<String>) {
+        val user0Pkgs = listAllUser0Packages()
+        val webDeps = linkedSetOf(
+            "com.google.android.trichromelibrary",
+            "com.google.android.webview",
+            "com.android.webview",
+            "com.google.android.ext.shared",
+            "com.google.android.ext.services",
+            "com.android.providers.downloads",
+            "com.android.providers.media",
+            "com.android.providers.media.module",
+            "com.google.android.providers.media.module",
+            "com.android.externalstorage",
+            "com.google.android.permissioncontroller",
+            "com.android.permissioncontroller"
+        )
+        user0Pkgs.filter {
+            it.contains("trichrome", ignoreCase = true) || it.contains("webview", ignoreCase = true)
+        }.forEach { webDeps.add(it) }
+
+        webDeps.forEach { dep ->
+            val alwaysTry = dep == "com.google.android.trichromelibrary"
+            if (alwaysTry || user0Pkgs.contains(dep)) {
+                val res = execCmd("pm", "install-existing", "--user", userId.toString(), dep)
+                execCmd("pm", "enable", "--user", userId.toString(), dep)
+                execCmd("pm", "unsuspend", "--user", userId.toString(), dep)
+                applyBackgroundFixes(dep, userId, logs)
+                logs += "[WebDep] $dep -> ${res.combined}"
+            }
+        }
     }
 
     private fun applyBackgroundFixes(packageName: String, userId: Int, logs: MutableList<String>) {

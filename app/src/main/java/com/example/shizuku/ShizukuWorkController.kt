@@ -300,9 +300,11 @@ class ShizukuWorkController(private val context: Context) {
                 "com.google.android.gms" to "Google Play Services",
                 "com.android.vending" to "Google Play Store",
                 "com.google.android.gsf" to "Google Services Framework",
+                "com.google.android.trichromelibrary" to "Trichrome Library (Chrome/WebView)",
                 "com.google.android.webview" to "Android System WebView",
                 "com.android.webview" to "System WebView (AOSP)",
-                "com.google.android.permissioncontroller" to "Permission Controller"
+                "com.google.android.permissioncontroller" to "Permission Controller",
+                "com.android.providers.downloads" to "Download Manager"
             )
             checks.filter { (pkg, _) -> user0Raw.contains("\"$pkg\"") }
                 .map { (pkg, title) ->
